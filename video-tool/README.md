@@ -13,6 +13,23 @@ python make_video.py episodes/01-tokyo.json
 
 3. `out/01-tokyo.mp4` ができる
 
+## 台本（video-scripts）から台本データを作る
+
+```bash
+python md_to_episodes.py
+```
+
+`video-scripts/batch*.md` を読んで、`episodes/` に全話の JSON を書き出します（手作りの `01-tokyo.json` は上書きしません）。台本を直したら、これを実行し直してから動画を作り直してください。
+
+- テロップは、助詞や句読点の位置で自動で折り返します
+- 読み間違えやすい表記は、`md_to_episodes.py` の `READINGS` で読み方を置きかえます
+
+全話をまとめて動画にするには:
+
+```bash
+for f in episodes/*.json; do python make_video.py "$f"; done
+```
+
 ## 空撮映像を入れる
 
 `bg/<エピソードID>/` に、Google Earth Studio で書き出したファイルを置いてから実行し直すだけです。

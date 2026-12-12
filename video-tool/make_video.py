@@ -108,9 +108,10 @@ def frame_image(ep, path, placeholder):
     if placeholder:
         d.text((W // 2, 300), "（仮の背景：ここに Google Earth Studio の空撮映像が入ります）", font=font(30),
                fill=(220, 220, 235), anchor="mm", stroke_width=3, stroke_fill="black")
-    # 下端 140px は Earth Studio のクレジット表示用に空けておく
+    # 空撮映像のときは下端に Google Earth の表示が入るので、その上に置く
     credit = "VOICEVOX:ずんだもん　価格：掲載価格（2026年10月確認）"
-    d.text((W // 2, H - 190), credit, font=font(34), fill="white", anchor="mm",
+    credit_y = H - 190 if placeholder else H - 360
+    d.text((W // 2, credit_y), credit, font=font(34), fill="white", anchor="mm",
            stroke_width=4, stroke_fill="black")
     img.save(path)
 

@@ -5,6 +5,7 @@
 
 必要なもの: VOICEVOX（起動しておく）、ffmpeg、Pillow
 背景: bg/<id>/ に Earth Studio の連番画像か mp4 を置くと、それを使う。無ければ仮の背景。
+BGM: bgm/ に音楽ファイルを置くと、声の下に小さく流す（台本の "bgm" でファイル名を指定もできる）。
 """
 import json
 import random
@@ -18,7 +19,10 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1920, 30
-GAP = 0.25  # セリフ間の無音（秒）
+GAP = 0.25  # セリフ間の無音（秒、等倍のとき）
+TEMPO = 1.3  # 動画全体の速さ（声・間・空撮をまとめて速くする）。台本の "tempo" で上書きできる
+BGM_VOLUME = 0.12  # 声に対する BGM の大きさ。台本の "bgm_volume" で上書きできる
+AUDIO_EXT = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 VOICEVOX = "http://127.0.0.1:50021"
 FONT = "C:/Windows/Fonts/YuGothB.ttc"
 ROOT = Path(__file__).parent
@@ -44,10 +48,10 @@ def synthesize(text, speaker, speed, path):
         return w.getnframes() / w.getframerate()
 
 
-def join_wavs(paths, out):
+def join_wavs(paths, out, gap):
     with wave.open(str(paths[0])) as first:
         params = first.getparams()
-    silence = b"\x00" * int(params.framerate * GAP) * params.sampwidth * params.nchannels
+    silence = b"\x00" * int(params.framerate * gap) * params.sampwidth * params.nchannels
     with wave.open(str(out), "wb") as dst:
         dst.setparams(params)
         for p in paths:
@@ -142,18 +146,18 @@ def placeholder_bg(path):
 
 # ---------- 背景の入力 ----------
 
-def background_args(ep, work, duration):
+def background_args(ep, work, duration, tempo):
     bg_dir = ROOT / "bg" / ep["id"]
     if bg_dir.is_dir():
         videos = sorted(bg_dir.glob("*.mp4"))
         if videos:
             return ["-stream_loop", "-1", "-i", str(videos[0])], \
-                f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+                f"setpts=PTS/{tempo},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         frames = sorted(p for p in bg_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
         if frames:
             m = re.match(r"(.*?)(\d+)(\.\w+)$", frames[0].name)
             pattern = f"{m.group(1)}%0{len(m.group(2))}d{m.group(3)}"
-            return ["-framerate", str(FPS), "-start_number", str(int(m.group(2))),
+            return ["-framerate", f"{FPS * tempo:g}", "-start_number", str(int(m.group(2))),
                     "-stream_loop", "-1", "-i", str(bg_dir / pattern)], \
                 f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
     bg = work / "placeholder.png"
@@ -163,6 +167,17 @@ def background_args(ep, work, duration):
         f"crop={W}:{H}:0:'{pan}-{pan}*t/{duration:.2f}',setsar=1"
 
 
+def find_bgm(ep):
+    bgm_dir = ROOT / "bgm"
+    if ep.get("bgm"):
+        return bgm_dir / ep["bgm"]
+    if bgm_dir.is_dir():
+        files = sorted(p for p in bgm_dir.iterdir() if p.suffix.lower() in AUDIO_EXT)
+        if files:
+            return files[0]
+    return None
+
+
 # ---------- 本体 ----------
 
 def main(episode_path):
@@ -170,18 +185,20 @@ def main(episode_path):
     work = ROOT / "out" / ep["id"]
     work.mkdir(parents=True, exist_ok=True)
 
+    tempo = ep.get("tempo", TEMPO)
+    gap = GAP / tempo
     wavs, times, t = [], [], 0.0
     for i, seg in enumerate(ep["segments"]):
         wav = work / f"say{i:02d}.wav"
-        dur = synthesize(seg["say"], ep.get("speaker", 3), ep.get("speed", 1.0), wav)
+        dur = synthesize(seg["say"], ep.get("speaker", 3), ep.get("speed", 1.0) * tempo, wav)
         wavs.append(wav)
-        times.append((t, t + dur + GAP))
+        times.append((t, t + dur + gap))
         telop_image(seg, work / f"telop{i:02d}.png")
-        t += dur + GAP
+        t += dur + gap
     total = t + 0.5
-    join_wavs(wavs, work / "voice.wav")
+    join_wavs(wavs, work / "voice.wav", gap)
 
-    bg_in, bg_filter = background_args(ep, work, total)
+    bg_in, bg_filter = background_args(ep, work, total, tempo)
     frame_image(ep, work / "frame.png", placeholder=(work / "placeholder.png") in map(Path, bg_in))
     inputs = bg_in + ["-i", str(work / "frame.png")]
     for i in range(len(ep["segments"])):
@@ -194,16 +211,28 @@ def main(episode_path):
         chain.append(f"[{last}][{i + 2}:v]overlay=0:0:enable='between(t,{s:.2f},{e:.2f})'[v{i + 1}]")
         last = f"v{i + 1}"
     audio_idx = len(ep["segments"]) + 2
+    audio_map = f"{audio_idx}:a"
+
+    bgm = find_bgm(ep)
+    if bgm:
+        if not bgm.is_file():
+            sys.exit(f"BGM が見つかりません: {bgm}")
+        inputs += ["-stream_loop", "-1", "-i", str(bgm)]
+        vol = ep.get("bgm_volume", BGM_VOLUME)
+        fade = max(total - 1.5, 0)
+        chain.append(f"[{audio_idx + 1}:a]volume={vol},afade=t=in:d=0.5,afade=t=out:st={fade:.2f}:d=1.5[bgm]")
+        chain.append(f"[{audio_idx}:a][bgm]amix=inputs=2:duration=first:normalize=0[aout]")
+        audio_map = "[aout]"
 
     out = ROOT / "out" / f"{ep['id']}.mp4"
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *inputs,
            "-filter_complex", ";".join(chain),
-           "-map", f"[{last}]", "-map", f"{audio_idx}:a",
+           "-map", f"[{last}]", "-map", audio_map,
            "-t", f"{total:.2f}", "-r", str(FPS),
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "20",
            "-c:a", "aac", "-b:a", "192k", str(out)]
     subprocess.run(cmd, check=True)
-    print(f"{out}  ({total:.1f}秒)")
+    print(f"{out}  ({total:.1f}秒, {tempo}倍速, BGM: {bgm.name if bgm else 'なし'})")
     for i, (s, e) in enumerate(times):
         print(f"  {s:5.1f}-{e:5.1f}s  {ep['segments'][i]['telop'].replace(chr(10), ' ')}")
 

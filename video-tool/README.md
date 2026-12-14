@@ -39,6 +39,14 @@ for f in episodes/*.json; do python make_video.py "$f"; done
 - 何も無いときは、仮の背景（夜景のイラスト）になります
 - 画面の下端 140px は Earth Studio のクレジット表示のために空けてあります
 
+## 速さと BGM
+
+- 動画全体を 1.3 倍速にしています（声・セリフの間・空撮をまとめて速くする）。`make_video.py` の `TEMPO` で変えられます
+- `bgm/` に音楽ファイル（mp3 など）を1つ置くと、声の下に小さく流れます。最初にフェードイン、最後の 1.5 秒でフェードアウトします
+- 今使っているのは OpenTracks（旧 DOVA-SYNDROME）の「Morning」by しゃろう（トラック2・ループ版）です
+- `bgm/` は Git に入れません（ライセンスで音源ファイルの再配布が禁止されているため）。別のパソコンで作るときは、サイトからダウンロードし直してください
+- 大きさは `BGM_VOLUME`（声に対して 0.12）で変えられます
+
 ## 台本データの書き方
 
 ```json
@@ -47,7 +55,10 @@ for f in episodes/*.json; do python make_video.py "$f"; done
   "number": 1,               // 画面上部の「#01」
   "prefecture": "東京都",
   "speaker": 3,              // VOICEVOX の話者ID（3 = ずんだもん ノーマル）
-  "speed": 1.15,             // 話す速さ
+  "speed": 1.15,             // 話す速さ（ここに TEMPO がさらに掛かる）
+  "tempo": 1.3,              // 省略可。この話だけ動画全体の速さを変える
+  "bgm": "Morning_2.mp3",    // 省略可。bgm/ の中の曲を指定（省略時は bgm/ の最初の曲）
+  "bgm_volume": 0.12,        // 省略可。BGM の大きさ
   "segments": [
     {
       "say": "読み上げる文",     // 読み間違えそうな語はひらがなで書く
